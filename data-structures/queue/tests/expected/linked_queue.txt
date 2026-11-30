@@ -1,0 +1,6 @@
+linked queue
+push 10, 20, 30 -> front 10, size 3
+pop -> 10, front 20
+push 40 -> front 20, size 3
+drain -> 20 30 40
+empty -> true

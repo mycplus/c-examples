@@ -1,0 +1,71 @@
+name: queue
+
+on:
+  push:
+    paths: ['data-structures/queue/**', '.github/workflows/queue.yml']
+  pull_request:
+    paths: ['data-structures/queue/**', '.github/workflows/queue.yml']
+
+defaults:
+  run:
+    working-directory: data-structures/queue
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        std: [11, 17]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_C_STANDARD=${{ matrix.std }} -DCMAKE_BUILD_TYPE=Release
+      - name: Build (warnings are errors)
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests and demos under ASan, UBSan and LeakSanitizer
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          gcc $flags tests/test_array_queue.c  -o t1 && ./t1
+          gcc $flags tests/test_linked_queue.c -o t2 && ./t2
+          gcc $flags src/array_queue.c  -o d1 && ./d1 | diff -u tests/expected/array_queue.txt -
+          gcc $flags src/linked_queue.c -o d2 && ./d2 | diff -u tests/expected/linked_queue.txt -
+      - name: The article's pitfalls behave as described
+        run: |
+          set -o pipefail
+          # A ring with head and tail only cannot tell full from empty.
+          gcc -std=c11 -Wall -Wextra -pedantic -Werror pitfalls/no_count.c -o nc
+          ./nc > nc.out
+          grep -q "capacity 4, after 4 pushes: empty true, pop -> false" nc.out || { cat nc.out; exit 1; }
+          # Growth copies the buffer in physical order, so the drain order is wrong.
+          gcc -std=c11 -Wall -Wextra -pedantic -Werror pitfalls/wrapped_growth.c -o wg
+          ./wg > wg.out
+          grep -q "drain -> 9 10 11 4 5 6 7 8 12" wg.out || { cat wg.out; exit 1; }
+          # tail++ with no modulo: the ninth write lands past the block.
+          gcc -std=c11 -g -fsanitize=address -fno-sanitize-recover=all pitfalls/missing_modulo.c -o mm
+          if ./mm > mm.out 2> mm.log; then echo "missing_modulo: expected an AddressSanitizer report"; exit 1; fi
+          grep -q "AddressSanitizer: heap-buffer-overflow" mm.log || { cat mm.log; exit 1; }
+          # pop() returns -1 for empty, so a stored -1 looks the same.
+          gcc -std=c11 -Wall -Wextra -pedantic -Werror pitfalls/empty_sentinel.c -o es
+          ./es > es.out
+          grep -q "cannot tell the two apart: true" es.out || { cat es.out; exit 1; }
+          echo "all four pitfalls behave as described"
+
+  msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build
+      - name: Build (/W4 /WX)
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure

@@ -1,0 +1,12 @@
+growable array queue
+push 10, 20, 30 -> front 10, size 3
+pop -> 10, front 20
+push 40 -> front 20, size 3
+drain -> 20 30 40
+empty -> true
+ring queue, capacity 8
+push 1 to 8 -> full true, size 8, front 1
+pop -> 1, front 2, size 7
+push 9 -> full true, size 8, front 2
+drain -> 2 3 4 5 6 7 8 9
+empty -> true
