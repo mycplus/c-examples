@@ -1,0 +1,74 @@
+name: priority-queue
+
+on:
+  push:
+    paths: ['data-structures/priority-queue/**', '.github/workflows/priority-queue.yml']
+  pull_request:
+    paths: ['data-structures/priority-queue/**', '.github/workflows/priority-queue.yml']
+
+defaults:
+  run:
+    working-directory: data-structures/priority-queue
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        std: [11, 17]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_C_STANDARD=${{ matrix.std }} -DCMAKE_BUILD_TYPE=Release
+      - name: Build (warnings are errors)
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests and demo under ASan, UBSan and LeakSanitizer
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          gcc $flags tests/test_heap.c -o t && ./t
+          gcc $flags src/heap.c -o d && ./d | diff -u tests/expected/ordered.txt -
+      - name: The article's pitfalls behave as described
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          # Sift-down that compares only the left child.
+          gcc $flags pitfalls/sift_down_left_only.c -o p1
+          ./p1 > p1.out
+          grep -q "pop order: 1 5 7 8 2 9, expected 1 2 5 7 8 9" p1.out || { cat p1.out; exit 1; }
+          # Parent computed as i / 2 on a 0-based array.
+          gcc $flags pitfalls/zero_based_parent.c -o p2
+          ./p2 > p2.out
+          grep -q "pop 4: the root holds 5 while the minimum is 4" p2.out || { cat p2.out; exit 1; }
+          # A root never repaired by heapify starting at n / 2.
+          gcc $flags pitfalls/build_heap_off_by_one.c -o p3
+          ./p3 > p3.out
+          grep -q "heapify 9, 1, 2 -> peek 9, expected 1" p3.out || { cat p3.out; exit 1; }
+          # An index map that is not updated after swaps.
+          gcc $flags pitfalls/stale_index.c -o p4
+          ./p4 > p4.out
+          grep -q "pop order: 5 20 30, expected 5 10 20" p4.out || { cat p4.out; exit 1; }
+          echo "all four pitfalls behave as described"
+      - name: Experiments run and print their tables
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/bench.c -o e1 && ./e1
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/build_heap.c -o e2 && ./e2
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/decrease_key.c -o e3 && ./e3
+
+  msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build
+      - name: Build (/W4 /WX)
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
