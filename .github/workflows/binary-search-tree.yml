@@ -1,0 +1,76 @@
+name: binary-search-tree
+
+on:
+  push:
+    paths: ['data-structures/binary-search-tree/**', '.github/workflows/binary-search-tree.yml']
+  pull_request:
+    paths: ['data-structures/binary-search-tree/**', '.github/workflows/binary-search-tree.yml']
+
+defaults:
+  run:
+    working-directory: data-structures/binary-search-tree
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        std: [11, 17]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_C_STANDARD=${{ matrix.std }} -DCMAKE_BUILD_TYPE=Release
+      - name: Build (warnings are errors)
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests and demo under ASan, UBSan and LeakSanitizer
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          gcc $flags tests/test_bst.c -o t && ./t
+          gcc $flags src/bst.c -o d && ./d | diff -u tests/expected/ordered.txt -
+      - name: The article's pitfalls behave as described
+        run: |
+          set -o pipefail
+          # A successor that only looks in the right subtree misses the ancestor.
+          gcc -std=c11 -Wall -Wextra -pedantic -Werror pitfalls/successor_no_ancestor.c -o p1
+          ./p1 > p1.out
+          grep -q "successor 60 -> none, expected 70" p1.out || { cat p1.out; exit 1; }
+          # Floor and ceiling with the comparisons reversed.
+          gcc -std=c11 -Wall -Wextra -pedantic -Werror pitfalls/floor_ceiling_swapped.c -o p2
+          ./p2 > p2.out
+          grep -q "floor 45 -> 50, expected 40" p2.out || { cat p2.out; exit 1; }
+          # Inserting an equal key a second time stores it twice.
+          gcc -std=c11 -Wall -Wextra -pedantic -Werror pitfalls/duplicate_keys.c -o p4
+          ./p4 > p4.out
+          grep -q "insert 40 twice -> size 2, expected 1" p4.out || { cat p4.out; exit 1; }
+          # The two-child delete unlinks the successor node and never frees it.
+          gcc -std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address pitfalls/delete_two_children_leak.c -o p3
+          if ./p3 > p3.out 2> p3.log; then echo "delete_two_children_leak: expected a leak report"; exit 1; fi
+          grep -q "in-order after delete 50: 20 30 40 60 70 80" p3.out || { cat p3.out; exit 1; }
+          grep -q "Direct leak of 24 byte(s) in 1 object(s)" p3.log || { cat p3.log; exit 1; }
+          echo "all four pitfalls behave as described"
+      - name: Experiments run and print their tables
+        run: |
+          set -o pipefail
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/shape_experiment.c -o e1 && ./e1
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/delete_experiment.c -o e2 && ./e2
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/ordered_experiment.c -o e3 && ./e3
+
+  msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build
+      - name: Build (/W4 /WX)
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
