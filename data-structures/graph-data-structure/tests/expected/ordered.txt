@@ -1,0 +1,9 @@
+undirected graph: 7 vertices, 9 edges
+adjacency matrix: 7 x 7, 18 ones
+adjacency list: 7 lists, 18 entries
+edge 1-3: matrix true, list true
+edge 0-3: matrix false, list false
+BFS from 0: 0 1 2 3 4 5 6
+BFS distances from 0: 0 1 1 2 2 2 3
+DFS from 0: 0 1 3 6 4 2 5
+components: 1

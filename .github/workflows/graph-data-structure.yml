@@ -1,0 +1,73 @@
+name: graph-data-structure
+
+on:
+  push:
+    paths: ['data-structures/graph-data-structure/**', '.github/workflows/graph-data-structure.yml']
+  pull_request:
+    paths: ['data-structures/graph-data-structure/**', '.github/workflows/graph-data-structure.yml']
+
+defaults:
+  run:
+    working-directory: data-structures/graph-data-structure
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        std: [11, 17]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_C_STANDARD=${{ matrix.std }} -DCMAKE_BUILD_TYPE=Release
+      - name: Build (warnings are errors)
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests and demo under ASan, UBSan and LeakSanitizer
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          gcc $flags tests/test_graph.c -o t && ./t
+          gcc $flags src/graph.c -o d && ./d | diff -u tests/expected/ordered.txt -
+      - name: The article's pitfalls behave as described
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          # Visited marked when a vertex is dequeued instead of when it is enqueued.
+          gcc $flags pitfalls/bfs_mark_on_dequeue.c -o p1
+          ./p1 > p1.out
+          grep -q "BFS from 0 queued 7 entries for 4 vertices, expected 4" p1.out || { cat p1.out; exit 1; }
+          # The undirected edge written only as matrix[u][v].
+          gcc $flags pitfalls/matrix_unsymmetric.c -o p2
+          ./p2 > p2.out
+          grep -q "BFS from 2 reached 1 of 3 vertices, expected 3" p2.out || { cat p2.out; exit 1; }
+          # Iterative DFS without any visited check.
+          gcc $flags pitfalls/dfs_no_visited.c -o p3
+          ./p3 > p3.out
+          grep -q "DFS order: 0 2 1 2 1 2 1 2 1 2, expected 0 1 2" p3.out || { cat p3.out; exit 1; }
+          # Distances initialised to 0 instead of -1.
+          gcc $flags pitfalls/distance_zero_sentinel.c -o p4
+          ./p4 > p4.out
+          grep -q "vertex 3: distance 0, expected -1" p4.out || { cat p4.out; exit 1; }
+          echo "all four pitfalls behave as described"
+      - name: Experiments run and print their tables
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/representations.c -o e1 && ./e1
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/dfs_depth.c -o e2 && ./e2
+
+  msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build
+      - name: Build (/W4 /WX)
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
