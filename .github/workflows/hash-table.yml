@@ -1,0 +1,77 @@
+name: hash-table
+
+on:
+  push:
+    paths: ['data-structures/hash-table/**', '.github/workflows/hash-table.yml']
+  pull_request:
+    paths: ['data-structures/hash-table/**', '.github/workflows/hash-table.yml']
+
+defaults:
+  run:
+    working-directory: data-structures/hash-table
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        std: [11, 17]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_C_STANDARD=${{ matrix.std }} -DCMAKE_BUILD_TYPE=Release
+      - name: Build (warnings are errors)
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests and demos under ASan, UBSan and LeakSanitizer
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          gcc $flags tests/test_chain_map.c -o t1 && ./t1
+          gcc $flags tests/test_open_map.c  -o t2 && ./t2
+          gcc $flags src/chain_map.c -o d1 && ./d1 | diff -u tests/expected/chaining.txt -
+          gcc $flags src/open_map.c  -o d2 && ./d2 | diff -u tests/expected/open_addressing.txt -
+      - name: The article's pitfalls behave as described
+        run: |
+          set -o pipefail
+          # Clearing the deleted slot cuts the probe run to the key behind it.
+          gcc -std=c11 -Wall -Wextra -pedantic -Werror pitfalls/clear_on_delete.c -o p1
+          ./p1 > p1.out
+          grep -q "get 19 -> missing, because slot 4 is now empty" p1.out || { cat p1.out; exit 1; }
+          # An insert that treats tombstones as occupied reports the table full.
+          gcc -std=c11 -Wall -Wextra -pedantic -Werror pitfalls/tombstone_full.c -o p2
+          ./p2 > p2.out
+          grep -q "insert 11 -> full true, live 3, tombstones 5" p2.out || { cat p2.out; exit 1; }
+          # A chaining insert with no existing-key check stores one key twice.
+          gcc -std=c11 -Wall -Wextra -pedantic -Werror pitfalls/duplicate_key.c -o p3
+          ./p3 > p3.out
+          grep -q "get alice -> 1, expected 2" p3.out || { cat p3.out; exit 1; }
+          # Growth that keeps the old bucket index loses keys.
+          gcc -std=c11 -Wall -Wextra -pedantic -Werror pitfalls/stale_rehash.c -o p4
+          ./p4 > p4.out
+          grep -q "get 30 -> missing, though it is stored in old bucket 2" p4.out || { cat p4.out; exit 1; }
+          echo "all four pitfalls behave as described"
+      - name: Experiments run and print their tables
+        run: |
+          set -o pipefail
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/probe_experiment.c -o e1 && ./e1
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/hash_quality.c -o e2 && ./e2
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/tombstones.c -o e3 && ./e3
+
+  msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build
+      - name: Build (/W4 /WX)
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure

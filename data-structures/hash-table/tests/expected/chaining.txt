@@ -1,0 +1,11 @@
+chaining hash table
+put alice 1, bob 2, carol 3, dave 4, eve 5 -> size 5
+get bob -> 2
+get frank -> missing
+put bob 20 -> size 5
+get bob -> 20
+remove carol -> true, size 4
+get carol -> missing
+put key0 to key99 -> size 104, capacity 256
+get key42 -> 42
+get key142 -> missing
