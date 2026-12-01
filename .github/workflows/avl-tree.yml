@@ -1,0 +1,61 @@
+name: avl-tree
+
+on:
+  push:
+    paths: ['data-structures/avl-tree/**', '.github/workflows/avl-tree.yml']
+  pull_request:
+    paths: ['data-structures/avl-tree/**', '.github/workflows/avl-tree.yml']
+
+defaults:
+  run:
+    working-directory: data-structures/avl-tree
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        std: [11, 17]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_C_STANDARD=${{ matrix.std }} -DCMAKE_BUILD_TYPE=Release
+      - name: Build (warnings are errors)
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests, demo, experiment and both pitfalls under AddressSanitizer and UndefinedBehaviorSanitizer
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          gcc $flags tests/test_avl_tree.c -o t -lm && ./t
+          gcc $flags src/avl_tree.c -o d && ./d | diff -u tests/expected/ordered.txt -
+          gcc $flags src/height_experiment.c -o e -lm && ./e | grep -q "100000   99999"
+          gcc $flags pitfalls/wrong_rotation_case.c -o w && ./w | grep -q "largest balance factor magnitude 2"
+          gcc $flags pitfalls/balance_sign_reversed.c -o b && ./b | grep -q "largest balance factor magnitude 4"
+      - name: The height experiment prints the deterministic table
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/height_experiment.c -o x -lm
+          ./x | tee height_experiment.out
+          grep -q "N        bst_sorted  bst_random  avl_height  avl_bound  avl_rotations" height_experiment.out
+          grep -q "100      99" height_experiment.out
+          grep -q "1000     999" height_experiment.out
+          grep -q "10000    9999" height_experiment.out
+          grep -q "100000   99999" height_experiment.out
+
+  msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build
+      - name: Build (/W4 /WX)
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure

@@ -1,0 +1,10 @@
+AVL tree: insert, delete and rotations
+insert 10, 20, 30 -> root 20, height 1, rotations 1
+insert 40, 50 -> root 20, height 2, rotations 2
+insert 25 -> root 30, height 2, rotations 4
+inorder: 10 20 25 30 40 50
+delete 10 -> root 30, height 2, size 5
+delete 50 -> root 30, height 2, size 4
+inorder: 20 25 30 40
+search 25 -> true, search 10 -> false
+final height 2, size 4, rotations 4
