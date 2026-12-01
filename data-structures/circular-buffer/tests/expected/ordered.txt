@@ -1,0 +1,8 @@
+circular buffer, capacity 4, mask indexing
+push 10, 20, 30 -> size 3, front 10, back 30
+pop -> 10, size 2, front 20
+push 40, 50 -> size 4, full true
+push 60 -> rejected, size 4, front 20
+pop -> 20, size 3, front 30
+push 60 -> size 4, back 60
+pop all: 30 40 50 60 -> size 0, empty true

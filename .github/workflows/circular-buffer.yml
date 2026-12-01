@@ -1,0 +1,91 @@
+name: circular-buffer
+
+on:
+  push:
+    paths: ['data-structures/circular-buffer/**', '.github/workflows/circular-buffer.yml']
+  pull_request:
+    paths: ['data-structures/circular-buffer/**', '.github/workflows/circular-buffer.yml']
+
+defaults:
+  run:
+    working-directory: data-structures/circular-buffer
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        std: [11, 17]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_C_STANDARD=${{ matrix.std }} -DCMAKE_BUILD_TYPE=Release
+      - name: Build (warnings are errors)
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests and demo under AddressSanitizer and UndefinedBehaviorSanitizer
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          gcc $flags tests/test_ring.c -o t && ./t
+          gcc $flags src/ring.c -o d && ./d | diff -u tests/expected/ordered.txt -
+      - name: The article's AddressSanitizer pitfalls behave as described
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          # head++ with no mask: the fifth write lands past the four-slot buffer.
+          gcc $flags pitfalls/no_wrap.c -o p1
+          if ./p1 > p1.out 2> p1.err; then echo "no_wrap: expected AddressSanitizer to stop the write"; exit 1; fi
+          grep -q "push 50 writes data\[4\] one slot past the end of the 4-slot buffer" p1.out || { cat p1.out; exit 1; }
+          grep -q "ERROR: AddressSanitizer: heap-buffer-overflow" p1.err || { cat p1.err; exit 1; }
+          grep -q "SUMMARY: AddressSanitizer: heap-buffer-overflow" p1.err || { cat p1.err; exit 1; }
+          # capacity 0: capacity - 1 is SIZE_MAX, so the first push writes data[0]
+          # outside the zero-slot allocation.
+          gcc $flags pitfalls/zero_capacity.c -o p2
+          if ./p2 > p2.out 2> p2.err; then echo "zero_capacity: expected AddressSanitizer to stop the write"; exit 1; fi
+          grep -q "capacity 0, mask 18446744073709551615" p2.out || { cat p2.out; exit 1; }
+          grep -q "ERROR: AddressSanitizer: heap-buffer-overflow" p2.err || { cat p2.err; exit 1; }
+          grep -q "SUMMARY: AddressSanitizer: heap-buffer-overflow" p2.err || { cat p2.err; exit 1; }
+          echo "both AddressSanitizer pitfalls behave as described"
+      - name: Experiments run and print their tables
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/bench_wrap.c -o e1 && ./e1
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror -pthread src/spsc_bench.c -o e2 && ./e2
+
+  thread-sanitizer:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: The lock-free SPSC ring is ThreadSanitizer clean
+        run: |
+          gcc -std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=thread -pthread tests/test_spsc.c -o spsc_tsan
+          if ! ./spsc_tsan > spsc_tsan.out 2>&1; then cat spsc_tsan.out; echo "test_spsc failed under ThreadSanitizer"; exit 1; fi
+          cat spsc_tsan.out
+          grep -q "test_spsc: all tests passed" spsc_tsan.out || { cat spsc_tsan.out; exit 1; }
+          if grep -q "WARNING: ThreadSanitizer" spsc_tsan.out; then cat spsc_tsan.out; echo "the lock-free ring produced a ThreadSanitizer warning"; exit 1; fi
+          echo "the lock-free SPSC ring is ThreadSanitizer clean"
+      - name: The non-atomic pitfall reports the data race
+        run: |
+          gcc -std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=thread -pthread pitfalls/spsc_nonatomic.c -o spsc_race
+          ./spsc_race > spsc_race.out 2>&1 || true
+          cat spsc_race.out
+          grep -q "WARNING: ThreadSanitizer: data race" spsc_race.out || { cat spsc_race.out; echo "spsc_nonatomic: expected ThreadSanitizer to report the race"; exit 1; }
+          grep -q "SUMMARY: ThreadSanitizer: data race" spsc_race.out || { cat spsc_race.out; echo "spsc_nonatomic: expected the summary line"; exit 1; }
+          echo "the non-atomic pitfall reports the data race"
+
+  msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build
+      - name: Build (/W4 /WX)
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
