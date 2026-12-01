@@ -212,8 +212,11 @@ static void test_tombstone_reuse(void)
     open_free(&map);
 }
 
-/* Forcing a growth while tombstones exist drops every tombstone. */
-static void test_resize_drops_tombstones(void)
+/* Tombstones count toward the 3/4 threshold. With 5 live entries and one
+ * tombstone in 8 slots, a new key would make 7 > 6, so the table is rebuilt
+ * at the same size and the tombstone is dropped; the next new key pushes the
+ * live count to 7 and doubles the table. */
+static void test_tombstones_count_toward_load(void)
 {
     OpenMap map;
     CHECK(open_init(&map));
@@ -223,32 +226,12 @@ static void test_resize_drops_tombstones(void)
     CHECK(open_remove(&map, 0));
     CHECK(map.tombstones == 1);
 
-    /* Insert one key whose probe reaches an empty slot without passing the
-     * tombstone, so the tombstone survives at live == 6. */
-    int chosen = -1;
-    for (int candidate = 100; candidate < 100000 && chosen < 0; ++candidate) {
-        if (open_contains(&map, candidate))
-            continue;
-        size_t start = open_start(&map, candidate);
-        bool passes_tombstone = false;
-        for (size_t step = 0; step < map.capacity; ++step) {
-            size_t index = (start + step) % map.capacity;
-            if (map.states[index] == SLOT_EMPTY)
-                break;
-            if (map.states[index] == SLOT_TOMBSTONE) {
-                passes_tombstone = true;
-                break;
-            }
-        }
-        if (!passes_tombstone)
-            chosen = candidate;
-    }
-    CHECK(chosen >= 0);
-    CHECK(open_put(&map, chosen, chosen));
+    CHECK(open_put(&map, 123, 123));       /* 5 + 1 tombstone + 1 = 7 > 6 */
+    CHECK(open_capacity(&map) == 8);       /* rebuilt in place, not doubled */
+    CHECK(map.tombstones == 0);
     CHECK(open_size(&map) == 6);
-    CHECK(map.tombstones == 1);
 
-    CHECK(open_put(&map, 123456, 123456)); /* live + 1 = 7 > 6: grows */
+    CHECK(open_put(&map, 456, 456));       /* live + 1 = 7 > 6: doubles */
     CHECK(open_capacity(&map) == 16);
     CHECK(map.tombstones == 0);
     CHECK(open_size(&map) == 7);
@@ -257,6 +240,29 @@ static void test_resize_drops_tombstones(void)
         CHECK(open_get(&map, i, &out));
         CHECK(out == i);
     }
+    CHECK(!open_contains(&map, 0));
+    open_free(&map);
+}
+
+/* Removing one key and inserting a different one, 10,000 times at a fixed
+ * live count, must not let tombstones eat the empty slots: live entries plus
+ * tombstones stay at or under 3/4, so every miss still ends at an empty slot. */
+static void test_churn_keeps_empty_slots(void)
+{
+    OpenMap map;
+    CHECK(open_init(&map));
+    for (int i = 0; i < 5; ++i)
+        CHECK(open_put(&map, i, i));
+    for (int i = 5; i < 10005; ++i) {
+        CHECK(open_remove(&map, i - 5));
+        CHECK(open_put(&map, i, i));
+        CHECK((map.live + map.tombstones) * 4 <= map.capacity * 3);
+    }
+    CHECK(open_capacity(&map) == 8);
+    CHECK(open_size(&map) == 5);
+    for (int i = 10000; i < 10005; ++i)
+        CHECK(open_contains(&map, i));
+    CHECK(!open_contains(&map, 0));
     open_free(&map);
 }
 
@@ -306,7 +312,7 @@ static void test_differential(void)
         }
         CHECK(open_size(&map) == model_live);
         CHECK(open_size(&map) * 4 <= open_capacity(&map) * 3);
-        CHECK(map.live + map.tombstones <= map.capacity);
+        CHECK((map.live + map.tombstones) * 4 <= map.capacity * 3);
     }
     CHECK(resizes >= 5);
 
@@ -354,7 +360,7 @@ static void test_churn(void)
         CHECK(open_get(&map, key, &out));
         CHECK(out == -key);
         CHECK(open_size(&map) == 400);
-        CHECK(map.live + map.tombstones <= map.capacity);
+        CHECK((map.live + map.tombstones) * 4 <= map.capacity * 3);
     }
     for (int i = 0; i < 400; ++i) {
         int out = 0;
@@ -371,7 +377,8 @@ int main(void)
     test_growth_threshold();
     test_tombstone_probe();
     test_tombstone_reuse();
-    test_resize_drops_tombstones();
+    test_tombstones_count_toward_load();
+    test_churn_keeps_empty_slots();
     test_differential();
     test_churn();
     if (failures) {

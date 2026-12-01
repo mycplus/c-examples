@@ -1,7 +1,8 @@
 /* open_map.c - a hash map from int to int with open addressing: one array of
  * slots, linear probing, and a tombstone marker so a removal does not cut the
  * probe chain of a later key. The table starts at 8 slots, doubles when the
- * next insert would push live entries above 3/4 of the slots, and rehashing
+ * next insert would push live entries above 3/4 of the slots, rebuilds at the
+ * same size when live entries plus tombstones would pass 3/4, and rehashing
  * drops every tombstone. main() prints the open_addressing demo the article
  * checks.
  * Build: gcc -std=c11 -Wall -Wextra -pedantic open_map.c -o open_map
@@ -81,12 +82,11 @@ static bool open_place(OpenMap *map, int key, int value)
     return false;
 }
 
-/* Doubles the slot arrays and reinserts every live key at its new position.
- * Tombstones are dropped, so after growth every slot is empty or occupied.
- * Returns false without touching the map if an allocation fails. */
-static bool open_grow(OpenMap *map)
+/* Rebuilds the table at new_capacity (the same capacity or double) and
+ * reinserts every live entry, which drops every tombstone. Returns false
+ * without touching the table if the new arrays cannot be allocated. */
+static bool open_rehash(OpenMap *map, size_t new_capacity)
 {
-    size_t new_capacity = map->capacity * 2;
     int *keys = malloc(new_capacity * sizeof *keys);
     int *values = malloc(new_capacity * sizeof *values);
     unsigned char *states = calloc(new_capacity, sizeof *states);
@@ -176,8 +176,15 @@ bool open_put(OpenMap *map, int key, int value)
         map->values[slot] = value;
         return true;
     }
-    if ((map->live + 1) > (map->capacity * 3) / 4) {
-        if (!open_grow(map))
+    /* Tombstones count toward the 3/4 threshold, or churn could leave no empty
+     * slot and every miss would walk the whole table. Double when the live
+     * entries need it; otherwise rebuild at the same size to drop tombstones. */
+    size_t limit = (map->capacity * 3) / 4;
+    if (map->live + 1 > limit) {
+        if (!open_rehash(map, map->capacity * 2))
+            return false;
+    } else if (map->live + map->tombstones + 1 > limit) {
+        if (!open_rehash(map, map->capacity))
             return false;
     }
     if (!open_place(map, key, value))
