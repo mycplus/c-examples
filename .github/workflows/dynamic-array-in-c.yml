@@ -1,0 +1,93 @@
+name: dynamic-array-in-c
+
+on:
+  push:
+    paths: ['data-structures/dynamic-array-in-c/**', '.github/workflows/dynamic-array-in-c.yml']
+  pull_request:
+    paths: ['data-structures/dynamic-array-in-c/**', '.github/workflows/dynamic-array-in-c.yml']
+
+defaults:
+  run:
+    working-directory: data-structures/dynamic-array-in-c
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        std: [11, 17]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_C_STANDARD=${{ matrix.std }} -DCMAKE_BUILD_TYPE=Release
+      - name: Build (warnings are errors)
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests and demo under AddressSanitizer, UndefinedBehaviorSanitizer and LeakSanitizer
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          gcc $flags tests/test_darray.c -o t && ./t
+          gcc $flags src/darray.c -o d && ./d | diff -u tests/expected/ordered.txt -
+      - name: The article's sanitizer pitfalls behave as described
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          # The alias saved before realloc moved the buffer: heap-use-after-free
+          # on the write through it.
+          gcc $flags pitfalls/dangling_alias.c -o p1
+          if ./p1 > p1.out 2> p1.err; then echo "dangling_alias: expected AddressSanitizer to stop the write"; exit 1; fi
+          grep -q "writing alias\[0\] = 99 through the stale pointer" p1.out || { cat p1.out; exit 1; }
+          grep -q "ERROR: AddressSanitizer: heap-use-after-free" p1.err || { cat p1.err; exit 1; }
+          grep -q "SUMMARY: AddressSanitizer: heap-use-after-free" p1.err || { cat p1.err; exit 1; }
+          # clear freed the buffer but left the size and capacity, so the next
+          # push writes through the freed pointer: heap-use-after-free.
+          gcc $flags pitfalls/clear_without_reset.c -o p2
+          if ./p2 > p2.out 2> p2.err; then echo "clear_without_reset: expected AddressSanitizer to stop the push"; exit 1; fi
+          grep -q "push 40 writes data\[3\] through the freed buffer" p2.out || { cat p2.out; exit 1; }
+          grep -q "ERROR: AddressSanitizer: heap-use-after-free" p2.err || { cat p2.err; exit 1; }
+          grep -q "SUMMARY: AddressSanitizer: heap-use-after-free" p2.err || { cat p2.err; exit 1; }
+          # The push skips the grow, so the ninth value lands one slot past the
+          # end of the buffer: heap-buffer-overflow.
+          gcc $flags pitfalls/push_without_grow.c -o p3
+          if ./p3 > p3.out 2> p3.err; then echo "push_without_grow: expected AddressSanitizer to stop the write"; exit 1; fi
+          grep -q "push 90 writes data\[8\] one slot past the end of the 8-slot buffer" p3.out || { cat p3.out; exit 1; }
+          grep -q "ERROR: AddressSanitizer: heap-buffer-overflow" p3.err || { cat p3.err; exit 1; }
+          grep -q "SUMMARY: AddressSanitizer: heap-buffer-overflow" p3.err || { cat p3.err; exit 1; }
+          # destroy then clear free the same buffer: double-free. GCC diagnoses
+          # the deliberate double free at compile time from -O1 up, so that one
+          # warning is off for this program.
+          gcc $flags -Wno-use-after-free pitfalls/double_free.c -o p5
+          if ./p5 > p5.out 2> p5.err; then echo "double_free: expected AddressSanitizer to stop the second free"; exit 1; fi
+          grep -q "clear frees the same pointer again" p5.out || { cat p5.out; exit 1; }
+          grep -q "ERROR: AddressSanitizer: attempting double-free" p5.err || { cat p5.err; exit 1; }
+          grep -q "SUMMARY: AddressSanitizer: double-free" p5.err || { cat p5.err; exit 1; }
+          # data = realloc(data, huge) drops the only pointer to the buffer when
+          # realloc fails: LeakSanitizer reports the direct leak.
+          gcc -std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=leak pitfalls/lost_realloc.c -o p4
+          if ./p4 > p4.out 2> p4.err; then echo "lost_realloc: expected LeakSanitizer to report the leak"; exit 1; fi
+          grep -q "lost_realloc: realloc failed, the original buffer is leaked" p4.out || { cat p4.out; exit 1; }
+          grep -q "ERROR: LeakSanitizer: detected memory leaks" p4.err || { cat p4.err; exit 1; }
+          grep -q "SUMMARY: LeakSanitizer: 640 byte(s) leaked in 1 allocation(s)." p4.err || { cat p4.err; exit 1; }
+          echo "all five pitfalls behave as described"
+      - name: Experiments run and print their tables
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/growth.c -o e1 && ./e1
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/churn.c -o e2 && ./e2
+
+  msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build
+      - name: Build (/W4 /WX)
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure

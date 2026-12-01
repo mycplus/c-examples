@@ -1,0 +1,10 @@
+dynamic int array, initial capacity 2
+push 10, 20 -> size 2, capacity 2
+push 30 -> size 3, capacity 4
+values: 10 20 30
+get 1 -> 20, get 3 -> out of range
+set 1 to 25 -> values: 10 25 30
+pop -> 30, size 2, capacity 4
+reserve 10 -> size 2, capacity 10
+shrink_to_fit -> size 2, capacity 2
+clear -> size 0, capacity 2
