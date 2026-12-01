@@ -1,0 +1,71 @@
+name: union-find
+
+on:
+  push:
+    paths: ['data-structures/union-find/**', '.github/workflows/union-find.yml']
+  pull_request:
+    paths: ['data-structures/union-find/**', '.github/workflows/union-find.yml']
+
+defaults:
+  run:
+    working-directory: data-structures/union-find
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        std: [11, 17]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_C_STANDARD=${{ matrix.std }} -DCMAKE_BUILD_TYPE=Release
+      - name: Build (warnings are errors)
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests, demo, experiment and deterministic pitfall under AddressSanitizer and UndefinedBehaviorSanitizer
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          gcc $flags tests/test_union_find.c -o t && ./t
+          gcc $flags src/union_find.c -o d && ./d | diff -u tests/expected/ordered.txt -
+          gcc $flags src/depth_experiment.c -o e && ./e | grep -q "49995000       9999"
+          gcc $flags pitfalls/no_compression.c -o n && ./n | grep -q "9999 hops to root 9999"
+      - name: The recursive find overflows the stack as described
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          gcc $flags pitfalls/recursive_find.c -o p
+          if ./p > p.out 2> p.err; then echo "recursive_find: expected AddressSanitizer to stop the recursion"; exit 1; fi
+          cat p.out
+          grep -q "recursive_find: one stack frame per parent hop" p.out || { cat p.out; exit 1; }
+          grep -q "ERROR: AddressSanitizer: stack-overflow" p.err || { cat p.err; exit 1; }
+          grep -q "SUMMARY: AddressSanitizer: stack-overflow" p.err || { cat p.err; exit 1; }
+          echo "recursive_find overflows the stack as described"
+      - name: The depth experiment prints the four deterministic rows
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/depth_experiment.c -o x
+          ./x | tee depth_experiment.out
+          grep -q "10,000 elements, chain unions i with i+1" depth_experiment.out
+          grep -q "policy            total_hops  max_depth  avg_depth" depth_experiment.out
+          grep -q "neither             49995000       9999    4999.50" depth_experiment.out
+          grep -q "compression only       19997       9999       2.00" depth_experiment.out
+          grep -q "rank only               9999          1       1.00" depth_experiment.out
+          grep -q "both                    9999          1       1.00" depth_experiment.out
+
+  msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build
+      - name: Build (/W4 /WX)
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
