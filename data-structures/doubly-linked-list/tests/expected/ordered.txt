@@ -1,0 +1,10 @@
+circular doubly linked list with a sentinel
+push_back 30, 10, 20 -> size 3, forward: 30 10 20
+push_front 5 -> size 4, forward: 5 30 10 20
+front 5, back 20
+remove 30 -> size 3, forward: 5 10 20, reverse: 20 10 5
+insert_before 10 value 7 -> size 4, forward: 5 7 10 20
+pop_front -> 5, size 3, forward: 7 10 20
+pop_back -> 20, size 2, forward: 7 10
+rotate_left 1 -> forward: 10 7
+clear -> size 0, empty true

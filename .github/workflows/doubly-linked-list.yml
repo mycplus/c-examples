@@ -1,0 +1,79 @@
+name: doubly-linked-list
+
+on:
+  push:
+    paths: ['data-structures/doubly-linked-list/**', '.github/workflows/doubly-linked-list.yml']
+  pull_request:
+    paths: ['data-structures/doubly-linked-list/**', '.github/workflows/doubly-linked-list.yml']
+
+defaults:
+  run:
+    working-directory: data-structures/doubly-linked-list
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        std: [11, 17]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_C_STANDARD=${{ matrix.std }} -DCMAKE_BUILD_TYPE=Release
+      - name: Build (warnings are errors)
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests and demo under ASan, UBSan and LeakSanitizer
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          gcc $flags tests/test_dlist.c -o t && ./t
+          gcc $flags src/dlist.c -o d && ./d | diff -u tests/expected/ordered.txt -
+      - name: The article's pitfalls behave as described
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          # remove_node updates only next->prev, so the next forward walk reads
+          # the freed node: heap-use-after-free.
+          gcc $flags pitfalls/broken_unlink.c -o p1
+          if ./p1 > p1.out 2> p1.err; then echo "broken_unlink: expected AddressSanitizer to stop the walk"; exit 1; fi
+          grep -q "forward walk (expect 10 20 40 50): 10 20" p1.out || { cat p1.out; exit 1; }
+          grep -q "ERROR: AddressSanitizer: heap-use-after-free" p1.err || { cat p1.err; exit 1; }
+          grep -q "SUMMARY: AddressSanitizer: heap-use-after-free" p1.err || { cat p1.err; exit 1; }
+          # A forward walk that stops at NULL instead of at the sentinel.
+          gcc $flags pitfalls/sentinel_skip.c -o p2
+          ./p2 > p2.out
+          grep -q "walk stopping at NULL after 10 steps: 10 20 30 40 -1 10 20 30 40 -1" p2.out || { cat p2.out; exit 1; }
+          # A cached tail pointer left dangling by the removal: back() reads the
+          # freed node.
+          gcc $flags pitfalls/stale_tail.c -o p3
+          if ./p3 > p3.out 2> p3.err; then echo "stale_tail: expected AddressSanitizer to stop the read"; exit 1; fi
+          grep -q "cached back() reads the freed node" p3.out || { cat p3.out; exit 1; }
+          grep -q "ERROR: AddressSanitizer: heap-use-after-free" p3.err || { cat p3.err; exit 1; }
+          grep -q "SUMMARY: AddressSanitizer: heap-use-after-free" p3.err || { cat p3.err; exit 1; }
+          # push_front links the sentinel but not the old first node's prev.
+          gcc $flags pitfalls/push_front_forgets_prev.c -o p4
+          ./p4 > p4.out
+          grep -q "reverse: 30 20 10, expected 30 20 10 5" p4.out || { cat p4.out; exit 1; }
+          echo "all four pitfalls behave as described"
+      - name: Experiments run and print their tables
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/sentinel_branches.c -o e1 && ./e1
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/rotate.c -o e2 && ./e2
+
+  msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build
+      - name: Build (/W4 /WX)
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
