@@ -1,0 +1,95 @@
+name: skip-list
+
+on:
+  push:
+    paths: ['data-structures/skip-list/**', '.github/workflows/skip-list.yml']
+  pull_request:
+    paths: ['data-structures/skip-list/**', '.github/workflows/skip-list.yml']
+
+defaults:
+  run:
+    working-directory: data-structures/skip-list
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        std: [11, 17]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_C_STANDARD=${{ matrix.std }} -DCMAKE_BUILD_TYPE=Release
+      - name: Build (warnings are errors)
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests, demo, both experiments and the deterministic pitfall under AddressSanitizer and UndefinedBehaviorSanitizer
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          gcc $flags tests/test_skip_list.c -o t && ./t
+          gcc $flags src/skip_list.c -o d && ./d | diff -u tests/expected/ordered.txt -
+          gcc $flags src/level_experiment.c -o e && ./e | grep -q "100000   1.000000  1.000000"
+          gcc $flags src/lookup_experiment.c -o l && ./l | grep -q "100000   29.906    15.689   9               16"
+          gcc $flags pitfalls/search_misses_level.c -o s && ./s | grep -q "wrong search 30 -> false"
+      - name: The dangling delete reads the freed node on level 1
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          gcc $flags pitfalls/delete_leaves_dangling.c -o p
+          if ./p > p.out 2> p.err; then echo "delete_leaves_dangling: expected AddressSanitizer to stop the use after free"; exit 1; fi
+          cat p.out
+          grep -q "search 40 -> reading the freed level-1 pointer" p.out || { cat p.out; exit 1; }
+          grep -q "ERROR: AddressSanitizer: heap-use-after-free" p.err || { cat p.err; exit 1; }
+          grep -q "SUMMARY: AddressSanitizer: heap-use-after-free" p.err || { cat p.err; exit 1; }
+          echo "delete_leaves_dangling reads the freed node as described"
+      - name: The forward setup writes one pointer past the array
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          gcc $flags pitfalls/forward_array_off_by_one.c -o o
+          if ./o > o.out 2> o.err; then echo "forward_array_off_by_one: expected AddressSanitizer to stop the overflow"; exit 1; fi
+          cat o.out
+          grep -q "writes forward\[2\], one past the array" o.out || { cat o.out; exit 1; }
+          grep -q "ERROR: AddressSanitizer: heap-buffer-overflow" o.err || { cat o.err; exit 1; }
+          grep -q "SUMMARY: AddressSanitizer: heap-buffer-overflow" o.err || { cat o.err; exit 1; }
+          echo "forward_array_off_by_one writes past the array as described"
+      - name: The experiments print the exact deterministic rows
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/level_experiment.c -o x
+          ./x | tee level_experiment.out
+          grep -q "level distribution: N=100000, p=0.25, max level 32" level_experiment.out
+          grep -q "level  nodes    measured  theory" level_experiment.out
+          grep -q "1      100000   1.000000  1.000000" level_experiment.out
+          grep -q "2      25248    0.252480  0.250000" level_experiment.out
+          grep -q "5      390      0.003900  0.003906" level_experiment.out
+          grep -q "9      1        0.000010  0.000015" level_experiment.out
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/lookup_experiment.c -o y
+          ./y | tee lookup_experiment.out
+          grep -q "lookups: every key searched once" lookup_experiment.out
+          grep -q "N        skip_cmp  avl_cmp  skip_max_level  avl_height" lookup_experiment.out
+          grep -q "1000     17.873    8.987    5               9" lookup_experiment.out
+          grep -q "10000    23.173    12.363   8               13" lookup_experiment.out
+          grep -q "100000   29.906    15.689   9               16" lookup_experiment.out
+      - name: The search pitfall prints the wrong and the right answer
+        run: |
+          gcc -std=c11 -Wall -Wextra -pedantic -Werror pitfalls/search_misses_level.c -o m
+          ./m | tee search_misses_level.out
+          grep -q "wrong search 30 -> false" search_misses_level.out
+          grep -q "correct search 30 -> true" search_misses_level.out
+
+  msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build
+      - name: Build (/W4 /WX)
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure

@@ -1,0 +1,9 @@
+skip list: insert, search and delete
+insert 3, 1, 2 -> size 3, min 1, max 3
+search 2 -> true, search 4 -> false
+insert 5, 4 -> size 5
+inorder: 1 2 3 4 5
+delete 3 -> true, size 4
+search 3 -> false, min 1, max 5
+inorder: 1 2 4 5
+delete 99 -> false, size 4, all checks pass
