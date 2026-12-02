@@ -1,0 +1,9 @@
+bloom filter: 64 bits, 3 hashes
+insert 10, 20, 30 -> size 3
+contains 10 -> true, contains 20 -> true, contains 30 -> true
+insert 40 -> size 4
+contains 40 -> true, size 4
+bits 64, hashes 3, bits per key 16.00
+false negatives: 0 of 4 inserted keys
+clear -> size 0, bits set 0
+after clear contains 10 -> false

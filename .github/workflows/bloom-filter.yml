@@ -1,0 +1,81 @@
+name: bloom-filter
+
+on:
+  push:
+    paths: ['data-structures/bloom-filter/**', '.github/workflows/bloom-filter.yml']
+  pull_request:
+    paths: ['data-structures/bloom-filter/**', '.github/workflows/bloom-filter.yml']
+
+defaults:
+  run:
+    working-directory: data-structures/bloom-filter
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        std: [11, 17]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_C_STANDARD=${{ matrix.std }} -DCMAKE_BUILD_TYPE=Release
+      - name: Build (warnings are errors)
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests, demo, FPR table and the two deterministic pitfalls under AddressSanitizer and UndefinedBehaviorSanitizer
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          gcc $flags tests/test_bloom_filter.c -o t && ./t
+          gcc $flags src/bloom_filter.c -o d && ./d | diff -u tests/expected/ordered.txt -
+          gcc $flags src/fpr_experiment.c -o e -lm && ./e | grep -q "16        11  0.000470  0.000459  1.025"
+          gcc $flags pitfalls/wrong_bit_mask.c -o w && ./w | grep -q "buggy filter: set bits 2, false negatives 20 of 20 inserted keys"
+          gcc $flags pitfalls/constant_second_hash.c -o c -lm && ./c | grep -q "constant h2: set bits 422294, measured 0.246250, formula 0.021577, ratio 11.413"
+      - name: The last index touches the byte past the bit array
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          gcc $flags pitfalls/bit_index_out_of_bounds.c -o p
+          if ./p > p.out 2> p.err; then echo "bit_index_out_of_bounds: expected AddressSanitizer to stop the out-of-bounds access"; exit 1; fi
+          cat p.out
+          grep -q "key 0: the last index skips the modulo and is 125" p.out || { cat p.out; exit 1; }
+          grep -q "bit 125 lives at byte 15 of the 8-byte array" p.out || { cat p.out; exit 1; }
+          grep -q "ERROR: AddressSanitizer: heap-buffer-overflow" p.err || { cat p.err; exit 1; }
+          grep -q "SUMMARY: AddressSanitizer: heap-buffer-overflow" p.err || { cat p.err; exit 1; }
+          echo "bit_index_out_of_bounds touches the redzone as described"
+      - name: The FPR experiment prints the exact deterministic rows
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/fpr_experiment.c -o x -lm
+          ./x | tee fpr_experiment.out
+          grep -q "false positives: N=100000 inserted, Q=100000 absent queries" fpr_experiment.out
+          grep -q "bits/key  k   measured  theory    ratio" fpr_experiment.out
+          grep -q "4         3   0.147580  0.146892  1.005" fpr_experiment.out
+          grep -q "8         6   0.021760  0.021577  1.008" fpr_experiment.out
+          grep -q "12        8   0.003310  0.003142  1.053" fpr_experiment.out
+          grep -q "16        11  0.000470  0.000459  1.025" fpr_experiment.out
+          grep -q "8         1   0.115280  0.117503  0.981" fpr_experiment.out
+          grep -q "8         2   0.048220  0.048929  0.986" fpr_experiment.out
+          grep -q "8         3   0.031630  0.030579  1.034" fpr_experiment.out
+          grep -q "8         4   0.024660  0.023969  1.029" fpr_experiment.out
+          grep -q "8         5   0.021890  0.021679  1.010" fpr_experiment.out
+          grep -q "8         6   0.021760  0.021577  1.008" fpr_experiment.out
+          grep -q "8         7   0.022860  0.022930  0.997" fpr_experiment.out
+          grep -q "8         8   0.026010  0.025492  1.020" fpr_experiment.out
+
+  msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build
+      - name: Build (/W4 /WX)
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
