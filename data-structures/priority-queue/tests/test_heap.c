@@ -356,11 +356,21 @@ static void test_heapify_replaces_contents(void)
     int value = 0;
     size_t i;
 
+    HeapHandle old[sizeof first / sizeof first[0]];
+
     heap_init(&heap);
-    for (i = 0; i < sizeof first / sizeof first[0]; ++i)
-        CHECK(heap_push(&heap, first[i]) != HEAP_HANDLE_NONE);
+    for (i = 0; i < sizeof first / sizeof first[0]; ++i) {
+        old[i] = heap_push(&heap, first[i]);
+        CHECK(old[i] != HEAP_HANDLE_NONE);
+    }
     CHECK(heap_build(&heap, second, sizeof second / sizeof second[0]));
     CHECK(heap_size(&heap) == 3);
+    check_consistent(&heap);
+    /* The handles from before the build are dead, so none of them reaches a
+     * new element; the new ones are numbered after them. */
+    for (i = 0; i < sizeof old / sizeof old[0]; ++i)
+        CHECK(!heap_change_priority(&heap, old[i], -1));
+    CHECK(heap_peek(&heap, &value) && value == 10);
     check_consistent(&heap);
     CHECK(heap_pop(&heap, &value) && value == 10);
     CHECK(heap_pop(&heap, &value) && value == 20);

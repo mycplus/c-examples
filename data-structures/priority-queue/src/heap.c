@@ -221,36 +221,51 @@ bool heap_change_priority(Heap *heap, HeapHandle handle, int priority)
 }
 
 /* Replaces the contents with a heap over the copies of count priorities,
- * bottom-up in O(n). Returns false when memory runs out; the heap is then
- * unchanged. count may be 0 and priorities may be NULL in that case. */
+ * bottom-up in O(n). The old elements are discarded and their handles go dead;
+ * priorities[i] gets the handle first + i, where first is the number of
+ * handles issued before the call, so no old handle can reach a new element.
+ * Returns false when memory runs out; the heap is then unchanged. count may be
+ * 0 and priorities may be NULL in that case. */
 bool heap_build(Heap *heap, const int *priorities, size_t count)
 {
     int *fresh_priorities = NULL;
     HeapHandle *fresh_handles = NULL;
     size_t *fresh_slots = NULL;
+    const size_t first = heap->next_handle;
+    size_t total;
     size_t i;
     size_t slot;
 
+    if (count >= HEAP_HANDLE_NONE - first)
+        return false;                       /* would run out of handles */
+    total = first + count;
+    if (count > (size_t)-1 / sizeof *fresh_priorities ||
+        count > (size_t)-1 / sizeof *fresh_handles ||
+        total > (size_t)-1 / sizeof *fresh_slots)
+        return false;
     if (count > 0) {
-        if (count > (size_t)-1 / sizeof *fresh_priorities ||
-            count > (size_t)-1 / sizeof *fresh_handles ||
-            count > (size_t)-1 / sizeof *fresh_slots)
-            return false;
         fresh_priorities = malloc(count * sizeof *fresh_priorities);
         fresh_handles = malloc(count * sizeof *fresh_handles);
-        fresh_slots = malloc(count * sizeof *fresh_slots);
-        if (fresh_priorities == NULL || fresh_handles == NULL ||
-            fresh_slots == NULL) {
+        if (fresh_priorities == NULL || fresh_handles == NULL) {
             free(fresh_priorities);
             free(fresh_handles);
-            free(fresh_slots);
             return false;
         }
-        for (i = 0; i < count; ++i) {
-            fresh_priorities[i] = priorities[i];
-            fresh_handles[i] = i;
-            fresh_slots[i] = i;
+    }
+    if (total > 0) {
+        fresh_slots = malloc(total * sizeof *fresh_slots);
+        if (fresh_slots == NULL) {
+            free(fresh_priorities);
+            free(fresh_handles);
+            return false;
         }
+    }
+    for (i = 0; i < first; ++i)
+        fresh_slots[i] = HEAP_SLOT_NONE;    /* every earlier handle is dead */
+    for (i = 0; i < count; ++i) {
+        fresh_priorities[i] = priorities[i];
+        fresh_handles[i] = first + i;
+        fresh_slots[first + i] = i;
     }
     free(heap->priorities);
     free(heap->handles);
@@ -260,8 +275,8 @@ bool heap_build(Heap *heap, const int *priorities, size_t count)
     heap->slots = fresh_slots;
     heap->size = count;
     heap->capacity = count;
-    heap->next_handle = count;
-    heap->slot_capacity = count;
+    heap->next_handle = total;
+    heap->slot_capacity = total;
     for (slot = count / 2; slot-- > 0;)
         sift_down(heap, slot);
     return true;

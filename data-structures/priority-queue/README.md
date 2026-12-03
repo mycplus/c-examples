@@ -23,7 +23,7 @@ A priority queue is an abstract data type where every element carries a priority
 - `heap_push` returns a stable `size_t` handle for the new element. The handle stays valid until its element is popped and lets `heap_change_priority` move that element in either direction without searching the heap.
 - A popped element's handle is dead. Passing a dead or never-issued handle to `heap_change_priority` returns `false` and leaves the heap unchanged; the tests use this and check that the heap is still intact.
 - Absence is reported through a `bool` return value: `heap_peek` and `heap_pop` return `false` on an empty heap, and `heap_pop` writes its out-parameter only when it returns `true`.
-- `heap_build` replaces the contents with a heap over copies of the given array, bottom-up in O(n). `heap_push` is O(log n) and `heap_change_priority` is O(log n) plus the O(1) index map lookup.
+- `heap_build` replaces the contents with a heap over copies of the given array, bottom-up in O(n). The old handles go dead and the new elements are numbered after every handle issued so far, so a handle from before the build is rejected instead of reaching a new element. `heap_push` is O(log n) and `heap_change_priority` is O(log n) plus the O(1) index map lookup.
 - The index map is the part a plain sorted array or a standard library heap does not give you: it is what makes the "change an existing element" operation possible without a linear search.
 
 ## Build and test
