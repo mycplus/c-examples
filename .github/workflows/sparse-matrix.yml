@@ -1,0 +1,87 @@
+name: sparse-matrix
+
+on:
+  push:
+    paths: ['data-structures/sparse-matrix/**', '.github/workflows/sparse-matrix.yml']
+  pull_request:
+    paths: ['data-structures/sparse-matrix/**', '.github/workflows/sparse-matrix.yml']
+
+defaults:
+  run:
+    working-directory: data-structures/sparse-matrix
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        std: [11, 17]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_C_STANDARD=${{ matrix.std }} -DCMAKE_BUILD_TYPE=Release
+      - name: Build (warnings are errors)
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests, demo, both experiments and the four deterministic pitfalls under AddressSanitizer and UndefinedBehaviorSanitizer
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          gcc $flags -Isrc tests/test_sparse_matrix.c -o t && ./t
+          gcc $flags src/sparse_matrix.c -o d && ./d | diff -u tests/expected/ordered.txt -
+          gcc $flags src/memory_experiment.c -o m && ./m | grep -q "1%       10486    8388608      167776     129932     129932     0.015"
+          gcc $flags src/spmv_experiment.c -o s && ./s | grep -q "max diff vs dense, 50%: 0.000000"
+          gcc $flags pitfalls/csr_loop_off_by_one.c -o o && ./o | grep -q "wrong y: 5.50 0.00 0.00 0.00"
+          gcc $flags pitfalls/coo_duplicates_not_summed.c -o u && ./u | grep -q "wrong y: 6.50 2.50 3.50 4.50"
+          gcc $flags pitfalls/csc_column_as_row.c -o c && ./c | grep -q "wrong y: 1.50 2.50 3.50 10.00"
+          gcc $flags pitfalls/dense_column_major_index.c -o x && ./x | grep -q "wrong y: 1.50 2.50 3.50 10.00"
+      - name: The short row_ptr writes one entry past the array
+        run: |
+          flags="-std=c11 -Wall -Wextra -pedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          gcc $flags pitfalls/csr_row_ptr_short.c -o p
+          if ./p > p.out 2> p.err; then echo "csr_row_ptr_short: expected AddressSanitizer to stop the write past row_ptr"; exit 1; fi
+          cat p.out
+          grep -q "the builder allocates row_ptr\[4\] and the prefix sum writes row_ptr\[4\]" p.out || { cat p.out; exit 1; }
+          grep -q "ERROR: AddressSanitizer: heap-buffer-overflow" p.err || { cat p.err; exit 1; }
+          grep -q "SUMMARY: AddressSanitizer: heap-buffer-overflow" p.err || { cat p.err; exit 1; }
+          grep -q "in build_csr" p.err || { cat p.err; exit 1; }
+          echo "csr_row_ptr_short writes past the four-entry array as described"
+      - name: The memory table prints its exact deterministic rows
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/memory_experiment.c -o mm
+          ./mm | tee memory_experiment.out
+          grep -q "matrix 1024x1024, entries 1048576, dense bytes 8388608" memory_experiment.out
+          grep -q "density  nnz      dense_bytes  coo_bytes  csr_bytes  csc_bytes  csr_vs_dense" memory_experiment.out
+          grep -q "1%       10486    8388608      167776     129932     129932     0.015" memory_experiment.out
+          grep -q "10%      104858   8388608      1677728    1262396    1262396    0.150" memory_experiment.out
+          grep -q "50%      524288   8388608      8388608    6295556    6295556    0.750" memory_experiment.out
+      - name: The SpMV table prints its exact nnz rows and the zero difference
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -pedantic -Werror src/spmv_experiment.c -o ss
+          ./ss | tee spmv_experiment.out
+          grep -q "matrix 1024x1024, 100 matrix-vector products per format" spmv_experiment.out
+          grep -q "density  nnz      dense_ms  coo_ms  csr_ms  csc_ms  csr_speedup" spmv_experiment.out
+          grep -q "1%       10486    [0-9]" spmv_experiment.out
+          grep -q "10%      104858   [0-9]" spmv_experiment.out
+          grep -q "50%      524288   [0-9]" spmv_experiment.out
+          grep -q "max diff vs dense, 1%: 0.000000" spmv_experiment.out
+          grep -q "max diff vs dense, 10%: 0.000000" spmv_experiment.out
+          grep -q "max diff vs dense, 50%: 0.000000" spmv_experiment.out
+
+  msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build
+      - name: Build (/W4 /WX)
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure

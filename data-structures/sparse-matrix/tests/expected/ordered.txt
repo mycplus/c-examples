@@ -1,0 +1,13 @@
+sparse matrix: COO, CSR and CSC
+matrix 4x4, nnz 5
+COO rows: 0 0 1 2 3
+COO cols: 0 3 1 2 3
+COO vals: 1.50 5.50 2.50 3.50 4.50
+CSR row_ptr: 0 2 3 4 5
+CSR col_idx: 0 3 1 2 3
+CSR values: 1.50 5.50 2.50 3.50 4.50
+CSC col_ptr: 0 1 2 3 5
+CSC row_idx: 0 1 2 0 3
+CSC values: 1.50 2.50 3.50 5.50 4.50
+y = A*x, x all ones: 7.00 2.50 3.50 4.50
+max diff dense vs COO/CSR/CSC: 0.000000
